@@ -6,6 +6,7 @@
 ![Status](https://img.shields.io/badge/Processor%20test-PASSING-brightgreen)
 ![ASIC](https://img.shields.io/badge/ASIC-sky130%20signed%20off%20%4055.6%20MHz-blueviolet)
 ![Flow](https://img.shields.io/badge/Flow-LibreLane%20(Yosys%20%2B%20OpenROAD)-informational)
+![Next](https://img.shields.io/badge/With%20D--cache-45%20nm%20signed%20off%20%40250%20MHz-blueviolet)
 
 A 32-bit, five-stage pipelined RISC-V processor (**Fetch → Decode → Execute → Memory → Writeback**) with full data forwarding, load-use stall detection and branch/jump flushing, written in synthesizable SystemVerilog. Based on the microarchitecture in *Digital Design and Computer Architecture: RISC-V Edition* (Harris & Harris), implemented, debugged and verified independently, then taken from RTL to a **signed-off SkyWater 130 nm layout** with an open-source ASIC flow. A second round (v2) traced the critical path with static timing and SDF gate-level simulation, added a dedicated branch comparator and shrank the die: **55.6 MHz, 0.123 mm², verified down to gate level with real delays**.
 
@@ -22,6 +23,7 @@ A 32-bit, five-stage pipelined RISC-V processor (**Fetch → Decode → Execute 
 - **ASIC implementation in SkyWater 130 nm**: signed off at **55.6 MHz** with **0 setup / hold / slew / cap violations at 9 PVT corners**, DRC / LVS / antenna clean, **0.123 mm²**, 8,555 cells (see [ASIC implementation](#asic-implementation-skywater-130-nm), [interactive layout viewer](https://ajeeth93.github.io/riscv32i-5stage-pipelined-cpu/layout/))
 - **Timing optimisation (v2)**: critical path traced with STA and SDF gate-level simulation; a dedicated branch comparator raised Fmax **+22 %** (45.7 → 55.6 MHz), and a utilization sweep cut die area **−42 %** while improving setup slack and power
 - **Gate-level verification**: functional simulation of the routed netlist and **SDF-annotated timing simulation at the slowest and fastest corners** pass; static IR drop 1.4 mV (0.08 % of 1.8 V)
+- **Next milestone, done: core + data cache in 45 nm.** This core, with a stall input added, drives a 1 KiB write-back data cache in **[riscv32i-cache-asic-45nm](https://github.com/Ajeeth93/riscv32i-cache-asic-45nm)**, taken to a signed-off layout with the Cadence flow: **250 MHz**, 0.184 mm², 2.56 mW, DRC 0, LVS match, gate-level simulation 4/4 pass (see [below](#continued-core--data-cache-in-45-nm-cadence))
 
 ## ASIC implementation: SkyWater 130 nm
 
@@ -90,6 +92,21 @@ flowchart TD
 **Timing optimisation in short (v2).** STA and SDF gate-level simulation both showed the critical path running forwarding → ALU subtract → 32-bit zero detect → branch decision → PC. Because the core only supports `beq`, a dedicated equality comparator on the forwarded operands replaced the ALU in the branch decision (+22 % Fmax), and a utilization sweep shrank the die by 42 %: signed off at **55.6 MHz**, 122,580 µm², 8,555 cells, with functional and SDF gate-level simulation passing. Details: [asic/README.md](asic/README.md#timing-optimisation-v2), [asic/V2_LOG.md](asic/V2_LOG.md).
 
 **Signed-off GDSII:** [`asic/final/RISC_V_Pipeline_Top.gds.gz`](asic/final/)
+
+## Continued: core + data cache in 45 nm (Cadence)
+
+The ASIC core from this repository (branch [`asic-core`](https://github.com/Ajeeth93/riscv32i-5stage-pipelined-cpu/tree/asic-core)) is the processor in **[riscv32i-cache-asic-45nm](https://github.com/Ajeeth93/riscv32i-cache-asic-45nm)**. Three pipeline registers gained an enable driven by a `memstall` signal, so the whole pipeline holds while the [data cache](https://github.com/Ajeeth93/direct-mapped-writeback-cache) serves a miss. With the cache's ready signal tied high, the core behaves exactly as here.
+
+| | sky130 core (this repository) | 45 nm core + 1 KiB data cache |
+|---|---|---|
+| Flow | LibreLane (Yosys, OpenROAD, Magic, Netgen) | Cadence RTL Compiler, Encounter, Assura, Incisive, Virtuoso |
+| Clock | 55.6 MHz | **250 MHz**, timing with crosstalk at slow and fast corners |
+| Die | 0.123 mm², 8,555 cells | 0.184 mm², 23,686 cells (11,228 flip-flops, most of them cache storage) |
+| Power | 12.32 mW (vectorless) | 2.56 mW (vectorless), with clock gating on 11,226 flip-flops |
+| Physical verification | DRC, LVS, antenna clean | Assura DRC 0, LVS match; Encounter geometry, connectivity, antenna 0 |
+| Gate-level simulation | functional + SDF (ss, ff) | SDF at slow and fast corners, 2 programs, 4/4 pass |
+
+Both chips share the critical-path lesson: in sky130 the branch decision limited the clock; with the cache attached, the cache's tag compare and 128-bit line write limit it instead.
 
 ## Architecture
 
@@ -277,9 +294,12 @@ Details: [asic/README.md](asic/README.md#reproducing-the-results)
 - [ ] Longer benchmarks (sorting, loops) and `riscv-tests` for compliance and steady-state CPI
 - [x] ASIC implementation: RTL-to-GDSII in sky130 with LibreLane, signed off at 55.6 MHz in v2 ([asic/README.md](asic/README.md))
 - [x] ASIC v2: gate-level simulation (functional + SDF), IR-drop analysis, branch comparator (55.6 MHz), utilization sweep ([asic/V2_LOG.md](asic/V2_LOG.md))
-- [ ] Clock gating and workload-based power (planned for the CPU + cache project)
-- [ ] Integration with the [direct-mapped write-back cache](https://github.com/Ajeeth93/direct-mapped-writeback-cache) and SRAM macros
-- [ ] Same RTL through the Cadence flow (Genus, Innovus, Tempus) for a tool comparison
+- [x] Clock gating: 11,226 of 11,228 flip-flops gated in the CPU + cache chip ([riscv32i-cache-asic-45nm](https://github.com/Ajeeth93/riscv32i-cache-asic-45nm))
+- [ ] Workload-based power from a gate-level VCD
+- [x] Integration with the [direct-mapped write-back cache](https://github.com/Ajeeth93/direct-mapped-writeback-cache): signed off at 250 MHz in 45 nm ([riscv32i-cache-asic-45nm](https://github.com/Ajeeth93/riscv32i-cache-asic-45nm))
+- [ ] SRAM macros for the cache arrays ([plan](https://github.com/Ajeeth93/riscv32i-cache-asic-45nm/blob/main/docs/roadmap.md))
+- [x] Cadence flow (RTL Compiler, Encounter, Assura) on the core + cache, gpdk045 ([riscv32i-cache-asic-45nm](https://github.com/Ajeeth93/riscv32i-cache-asic-45nm))
+- [ ] Same RTL through the newer Cadence tools (Genus, Innovus, Tempus) for a tool comparison
 
 ## Acknowledgments
 
